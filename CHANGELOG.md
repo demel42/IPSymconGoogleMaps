@@ -1,9 +1,13 @@
 # Versions-Historie
 
-- 2.12.1 @ 02.12.2026 11:54
+- 2.12.1 @ 02.12.2026 12:56
   - Neu: im Panel "Information" lassen sich Geheimnisse (z. B. der API-Key) für eine einstellbare Zeit (in Stunden) unmaskiert im Debug anzeigen; ein Neustart setzt das zurück
   - update submodule CommonStubs
     - MaskSecrets(): optional unmaskierte Ausgabe pro Instanz (SetUnmaskSecrets(), Schalter über GetInformationFormAction(true))
+    - Eingabefeld der Dauer schmaler
+    - README überarbeitet
+    - UnegisterOAuth() → UnregisterOAuth()
+    - Fix: UnregisterHook() entfernte den Hook nicht
 
 - 2.12 @ 02.12.2026 11:35
   - Fix: HTTP-Fehler (außer 403 und 5xx), z. B. bei fehlerhaften Anfragen, führten zu einem PHP-Fehler
