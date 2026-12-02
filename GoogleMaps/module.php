@@ -80,7 +80,7 @@ class GoogleMaps extends IPSModule
         }
 
         $formElements[] = [
-            'type'    => 'ValidationTextBox',
+            'type'    => 'PasswordTextBox',
             'width'   => '400px',
             'name'    => 'api_key',
             'caption' => 'API-Key',
@@ -139,53 +139,48 @@ class GoogleMaps extends IPSModule
 
         $msg = $this->Translate('Status') . ':';
 
-        $api_key = $this->ReadPropertyString('api_key');
-
         // GenerateStaticMap
-        $map['size'] = '500x500';
+        $map = [
+            'size' => '500x500',
+        ];
         $url = $this->GenerateStaticMap(json_encode($map));
-        $r = $this->do_HttpRequest($url, $s);
-        $this->SendDebug(__FUNCTION__, 'GenerateStaticMap(): result=' . $s, 0);
+        $r = $url != '' ? $this->do_HttpRequest($url, $s) : false;
         $this->SendDebug(__FUNCTION__, 'GenerateStaticMap(): status=' . $this->GetStatusText(), 0);
-        if ($msg != '') {
-            $msg .= "\n";
-        }
-        $msg .= ' - StaticMap: ' . ($r ? 'ok' : $s);
+        $msg .= "\n" . ' - StaticMap: ' . ($r ? 'ok' : 'fail');
 
         // GenerateEmbededMap
-        $url = 'https://www.google.com/maps/embed/v1/directions?key=' . $api_key;
-        $map['origin'] = 'Rheinallee 1, 53173 Bonn, DE';
-        $map['destination'] = 'Barbarossaplatz 1, 50674 Köln, DE';
+        $map = [
+            'origin'      => 'Rheinallee 1, 53173 Bonn, DE',
+            'destination' => 'Barbarossaplatz 1, 50674 Köln, DE',
+        ];
         $url = $this->GenerateEmbededMap(json_encode($map));
-        $r = $this->do_HttpRequest($url, $s);
-        $this->SendDebug(__FUNCTION__, 'GenerateEmbededMap(): result=' . $s, 0);
+        $r = $url != '' ? $this->do_HttpRequest($url, $s) : false;
         $this->SendDebug(__FUNCTION__, 'GenerateEmbededMap(): status=' . $this->GetStatusText(), 0);
-        if ($msg != '') {
-            $msg .= "\n";
-        }
-        $msg .= ' - EmbededMap: ' . ($r ? 'ok' : $s);
+        $msg .= "\n" . ' - EmbededMap: ' . ($r ? 'ok' : 'fail');
 
         // GenerateDynamicMap
-        $url = 'https://maps.googleapis.com/maps/api/js?key=' . $api_key;
-        $r = $this->do_HttpRequest($url, $s);
-        $this->SendDebug(__FUNCTION__, 'GenerateDynamicMap(): result=' . $s, 0);
-        $this->SendDebug(__FUNCTION__, 'GenerateDynamicMap(): status=' . $this->GetStatusText(), 0);
-        if ($msg != '') {
-            $msg .= "\n";
-        }
-        $msg .= ' - DynamicMap: ' . $this->Translate('no simple method to check avail');
+        $msg .= "\n" . ' - DynamicMap: ' . $this->Translate('no simple method to check avail');
 
         // GetDistanceMatrix
-        $url = 'https://www.google.com/maps/embed/v1/directions?key=' . $api_key;
-        $map['origin'] = 'Rheinallee 1, 53173 Bonn, DE';
-        $map['destination'] = 'Barbarossaplatz 1, 50674 Köln, DE';
+        $map = [
+            'origin'      => 'Rheinallee 1, 53173 Bonn, DE',
+            'destination' => 'Barbarossaplatz 1, 50674 Köln, DE',
+        ];
         $s = $this->GetDistanceMatrix(json_encode($map));
         $this->SendDebug(__FUNCTION__, 'GetDistanceMatrix(): result=' . $s, 0);
         $this->SendDebug(__FUNCTION__, 'GetDistanceMatrix(): status=' . $this->GetStatusText(), 0);
-        if ($msg != '') {
-            $msg .= "\n";
+        $jdata = @json_decode($s, true);
+        if ($jdata != false) {
+            $status = (string) ($jdata['status'] ?? '');
+            if ($status == 'OK') {
+                $msg .= "\n" . ' - DistanceMatrix: ok';
+            } else {
+                $err = (string) ($jdata['error_message'] ?? '');
+                $msg .= "\n" . ' - DistanceMatrix: ' . $status . ($err != '' ? ' (' . $err . ')' : '');
+            }
+        } else {
+            $msg .= "\n" . ' - DistanceMatrix: fail';
         }
-        $msg .= ' - DistanceMatrix: ' . ($s != '' ? 'ok' : 'fail');
 
         $this->SendDebug(__FUNCTION__, 'final: status =' . $this->GetStatusText(), 0);
         $this->PopupMessage($msg);
@@ -193,7 +188,7 @@ class GoogleMaps extends IPSModule
 
     private function do_HttpRequest($url, &$result)
     {
-        $this->SendDebug(__FUNCTION__, 'http-get: url=' . $url, 0);
+        $this->SendDebug(__FUNCTION__, 'http-get: url=' . $this->MaskApiKey($url), 0);
         $time_start = microtime(true);
 
         $ch = curl_init();
@@ -228,7 +223,7 @@ class GoogleMaps extends IPSModule
                 $err = 'got http-code ' . $httpcode . ' (server error)';
             } else {
                 $err = 'got http-code ' . $httpcode . ' (' . $this->HttpCode2Text($httpcode) . ')';
-                $statuscode = self::$$IS_HTTPERROR;
+                $statuscode = self::$IS_HTTPERROR;
             }
         }
 
@@ -238,7 +233,31 @@ class GoogleMaps extends IPSModule
             return false;
         }
 
+        if ($this->CheckStatus() == self::$STATUS_RETRYABLE) {
+            $this->SendDebug(__FUNCTION__, 'request succeeded, reset status ' . $this->GetStatusText(), 0);
+            $this->MaintainStatus(IS_ACTIVE);
+        }
+
         return true;
+    }
+
+    private function MaskApiKey(string $s)
+    {
+        return $this->MaskSecrets($s, [$this->ReadPropertyString('api_key')]);
+    }
+
+    private function DecodeMapData(string $func, string $data)
+    {
+        if ($data == '') {
+            return [];
+        }
+        $map = @json_decode($data, true);
+        if (is_array($map) == false) {
+            $this->SendDebug($func, 'invalid json-data: ' . $data, 0);
+            $this->LogMessage($func . ': invalid json-data', KL_WARNING);
+            return false;
+        }
+        return $map;
     }
 
     private function GetMyLocation()
@@ -251,20 +270,21 @@ class GoogleMaps extends IPSModule
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
-            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is requіred', KL_WARNING);
+            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is required', KL_WARNING);
             return '';
         }
 
-        $url = 'https://maps.googleapis.com/maps/api/js?key=' . $api_key;
-
-        $map = json_decode($data, true);
-        $center = isset($map['center']) ? $map['center'] : $this->GetMyLocation();
-        $map_options = isset($map['map_options']) ? $map['map_options'] : '';
-        $infowindow_options = isset($map['infowindow_options']) ? $map['infowindow_options'] : '';
-        $markers = isset($map['markers']) ? $map['markers'] : '';
-        $paths = isset($map['paths']) ? $map['paths'] : '';
-        $directions = isset($map['directions']) ? $map['directions'] : '';
-        $layers = isset($map['layers']) ? $map['layers'] : '';
+        $map = $this->DecodeMapData(__FUNCTION__, $data);
+        if ($map === false) {
+            return '';
+        }
+        $center = $map['center'] ?? $this->GetMyLocation();
+        $map_options = $map['map_options'] ?? '';
+        $infowindow_options = $map['infowindow_options'] ?? '';
+        $markers = $map['markers'] ?? '';
+        $paths = $map['paths'] ?? '';
+        $directions = $map['directions'] ?? '';
+        $layers = $map['layers'] ?? '';
 
         // Kopf
         $html = '
@@ -280,7 +300,7 @@ class GoogleMaps extends IPSModule
         </style>
     </head>
     <body>
-        <div id="map-canvas"/>
+        <div id="map-canvas"></div>
 
         <script type="text/javascript">
             function initialize() {
@@ -302,7 +322,7 @@ class GoogleMaps extends IPSModule
         // Karte mit Punkten
         if ($markers != '') {
             foreach ($markers as $marker) {
-                $marker_points = isset($marker['points']) ? $marker['points'] : [];
+                $marker_points = $marker['points'] ?? [];
                 if ($marker_points == []) {
                     continue;
                 }
@@ -314,9 +334,12 @@ class GoogleMaps extends IPSModule
                     if (isset($marker_point['marker_options'])) {
                         $loc['marker_options'] = $marker_point['marker_options'];
                     }
+                    if (isset($marker_point['info'])) {
+                        $loc['info'] = $marker_point['info'];
+                    }
                     $locs[] = $loc;
                 }
-                $marker_options = isset($marker['marker_options']) ? $marker['marker_options'] : '';
+                $marker_options = $marker['marker_options'] ?? '';
                 $html .= '
                 var markerLocations = ' . json_encode($locs) . ';
                 for(i = 0; i < markerLocations.length; i++) {
@@ -346,7 +369,7 @@ class GoogleMaps extends IPSModule
         // Karte mit verbundenen Punkten
         if ($paths != '') {
             foreach ($paths as $path) {
-                $path_points = isset($path['points']) ? $path['points'] : [];
+                $path_points = $path['points'] ?? [];
                 if ($path_points == []) {
                     continue;
                 }
@@ -356,7 +379,7 @@ class GoogleMaps extends IPSModule
                     $lat = (float) $this->format_float((float) $path_point['lat'], 6);
                     $locs[] = ['lng' => $lng, 'lat' => $lat];
                 }
-                $polyline_options = isset($path['polyline_options']) ? $path['polyline_options'] : '';
+                $polyline_options = $path['polyline_options'] ?? '';
                 $html .= '
                 var polylineOptions = ' . json_encode($polyline_options) . ';
                 if (polylineOptions == "")
@@ -393,7 +416,7 @@ class GoogleMaps extends IPSModule
             }
 
             $travelMode = strtoupper($this->GetArrayElem($directions, 'travelMode', 'DRIVING'));
-            if (!in_array($travelMode, ['DRIVING', 'BICYCLING', 'TRANSIT', 'WALKING'])) {
+            if (in_array($travelMode, ['DRIVING', 'BICYCLING', 'TRANSIT', 'WALKING']) == false) {
                 $this->LogMessage(__FUNCTION__ . ': unknown travelMode "' . $travelMode . '"', KL_WARNING);
                 $travelMode = 'DRIVING';
             }
@@ -459,15 +482,15 @@ class GoogleMaps extends IPSModule
             var request = ' . json_encode($request) . ';';
             if (isset($request['drivingOptions']['departureTime'])) {
                 $html .= '
-            request["drivingOptions"]["departureTime"] = new Date("' . $request['drivingOptions']['departureTime'] . '");';
+            request["drivingOptions"]["departureTime"] = new Date(' . json_encode((string) $request['drivingOptions']['departureTime']) . ');';
             }
             if (isset($request['transitOptions']['arrivalTime'])) {
                 $html .= '
-            request["transitOptions"]["arrivalTime"] = new Date("' . $request['transitOptions']['arrivalTime'] . '");';
+            request["transitOptions"]["arrivalTime"] = new Date(' . json_encode((string) $request['transitOptions']['arrivalTime']) . ');';
             }
             if (isset($request['transitOptions']['departureTime'])) {
                 $html .= '
-            request["transitOptions"]["departureTime"] = new Date("' . $request['transitOptions']['departureTime'] . '");';
+            request["transitOptions"]["departureTime"] = new Date(' . json_encode((string) $request['transitOptions']['departureTime']) . ');';
             }
             $html .= '
             directionsService.route(request, function(result, status) {
@@ -529,12 +552,15 @@ class GoogleMaps extends IPSModule
             $url .= $api_key;
         }
 
-        $map = json_decode($data, true);
+        $map = $this->DecodeMapData(__FUNCTION__, $data);
+        if ($map === false) {
+            return '';
+        }
         $this->SendDebug(__FUNCTION__, 'map=' . print_r($map, true), 0);
 
         $msg = '';
 
-        $center = isset($map['center']) ? $map['center'] : $this->GetMyLocation();
+        $center = $map['center'] ?? $this->GetMyLocation();
         $lat = $this->format_float((float) $center['lat'], 6);
         $lng = $this->format_float((float) $center['lng'], 6);
         $url .= '&center=' . rawurlencode($lat . ',' . $lng);
@@ -592,8 +618,8 @@ class GoogleMaps extends IPSModule
 
         if (isset($map['paths']) && is_array($map['paths'])) {
             $paths = $map['paths'];
-            $restrict_points = isset($map['restrict_points']) ? $map['restrict_points'] : false;
-            $skip_points = isset($map['skip_points']) ? $map['skip_points'] : 1;
+            $restrict_points = (bool) ($map['restrict_points'] ?? false);
+            $skip_points = max(1, (int) ($map['skip_points'] ?? 1));
             $total_points = 0;
             $used_points = 0;
             foreach ($paths as $path) {
@@ -609,7 +635,7 @@ class GoogleMaps extends IPSModule
                 }
                 $l_s = strlen(rawurlencode($s));
                 if ($restrict_points && (($l_url + $l_s) > $url_maxlen)) {
-                    break;
+                    continue;
                 }
                 if (isset($path['points']) && is_array($path['points'])) {
                     $points = $path['points'];
@@ -632,7 +658,7 @@ class GoogleMaps extends IPSModule
                 }
                 $url .= '&path=' . rawurlencode($s);
             }
-            $msg .= ($msg != '' ? ', ' : '') . 'n_paths=' . count($paths) . ', n_points=' . count($points);
+            $msg .= ($msg != '' ? ', ' : '') . 'n_paths=' . count($paths) . ', n_points=' . $total_points;
             if ($total_points != $used_points) {
                 $msg .= '(used=' . $used_points . ')';
             }
@@ -640,11 +666,11 @@ class GoogleMaps extends IPSModule
         $this->SendDebug(__FUNCTION__, $msg, 0);
         $l_url = strlen($url);
         if ($l_url > $url_maxlen) {
-            $this->SendDebug(__FUNCTION__, 'size of url=' . $l_url . ' exceeded, max=' . $url_maxlen . ', url=' . $url, 0);
+            $this->SendDebug(__FUNCTION__, 'size of url=' . $l_url . ' exceeded, max=' . $url_maxlen . ', url=' . $this->MaskApiKey($url), 0);
             $this->LogMessage(__FUNCTION__ . ': size of url=' . $l_url . ' exceeded, max=' . $url_maxlen, KL_WARNING);
             $url = '';
         } else {
-            $this->SendDebug(__FUNCTION__, 'size of url=' . $l_url . ', url=' . $url, 0);
+            $this->SendDebug(__FUNCTION__, 'size of url=' . $l_url . ', url=' . $this->MaskApiKey($url), 0);
         }
 
         return $url;
@@ -654,14 +680,17 @@ class GoogleMaps extends IPSModule
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
-            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is requіred', KL_WARNING);
+            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is required', KL_WARNING);
             return '';
         }
 
-        $map = json_decode($data, true);
+        $map = $this->DecodeMapData(__FUNCTION__, $data);
+        if ($map === false) {
+            return '';
+        }
 
         // basic_mode: directions, place, search, view, streetview
-        $basic_mode = isset($map['basic_mode']) ? $map['basic_mode'] : 'directions';
+        $basic_mode = (string) ($map['basic_mode'] ?? 'directions');
 
         $url = 'https://www.google.com/maps/embed/v1/' . $basic_mode . '?key=' . $api_key;
 
@@ -689,21 +718,14 @@ class GoogleMaps extends IPSModule
             }
 
             // avoid : tolls, ferries, highways
-            $avoid = isset($map['avoid']) ? $map['avoid'] : '';
-            if ($avoid != '') {
-                $s = '';
-                foreach ($avoid as $a) {
-                    if ($s != '') {
-                        $s .= '|';
-                    }
-                    $s .= $a;
-                }
-                $url .= '&avoid=' . rawurlencode($s);
+            $avoid = $map['avoid'] ?? '';
+            if ($avoid != '' && $avoid != []) {
+                $url .= '&avoid=' . rawurlencode(implode('|', (array) $avoid));
             }
 
             // mode : driving, walking, bicycling, transit, flying
             if (isset($map['mode'])) {
-                $url .= '&mode=' . rawurlencode($map['mode']);
+                $url .= '&mode=' . rawurlencode((string) $map['mode']);
             }
         } else {
             $this->LogMessage(__FUNCTION__ . ': unsupported basic-mode "' . $basic_mode . '"', KL_WARNING);
@@ -717,11 +739,14 @@ class GoogleMaps extends IPSModule
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
-            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is requіred', KL_WARNING);
+            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is required', KL_WARNING);
             return '';
         }
 
-        $map = json_decode($data, true);
+        $map = $this->DecodeMapData(__FUNCTION__, $data);
+        if ($map === false) {
+            return '';
+        }
 
         $url = 'https://maps.googleapis.com/maps/api/distancematrix/json?key=' . $api_key;
 
@@ -754,21 +779,14 @@ class GoogleMaps extends IPSModule
         }
 
         // avoid : tolls, ferries, highways
-        $avoid = isset($map['avoid']) ? $map['avoid'] : '';
-        if ($avoid != '') {
-            $s = '';
-            foreach ($avoid as $a) {
-                if ($s != '') {
-                    $s .= '|';
-                }
-                $s .= $a;
-            }
-            $url .= '&avoid=' . rawurlencode($s);
+        $avoid = $map['avoid'] ?? '';
+        if ($avoid != '' && $avoid != []) {
+            $url .= '&avoid=' . rawurlencode(implode('|', (array) $avoid));
         }
 
         // mode : driving, walking, bicycling, transit, flying
         if (isset($map['mode'])) {
-            $url .= '&mode=' . rawurlencode($map['mode']);
+            $url .= '&mode=' . rawurlencode((string) $map['mode']);
         }
 
         // arrival_time: unix-timestamp UTC
@@ -783,36 +801,24 @@ class GoogleMaps extends IPSModule
 
         // traffic_model: best_guess, pessimistic, optimistic
         if (isset($map['traffic_model'])) {
-            $url .= '&traffic_model=' . rawurlencode($map['traffic_model']);
+            $url .= '&traffic_model=' . rawurlencode((string) $map['traffic_model']);
         }
 
         // transit_mode: bus, subway, train, tram, rail
-        $transit_mode = isset($map['transit_mode']) ? $map['transit_mode'] : '';
-        if ($transit_mode != '') {
-            $s = '';
-            foreach ($transit_mode as $a) {
-                if ($s != '') {
-                    $s .= '|';
-                }
-                $s .= $a;
-            }
-            $url .= '&transit_mode=' . rawurlencode($s);
+        $transit_mode = $map['transit_mode'] ?? '';
+        if ($transit_mode != '' && $transit_mode != []) {
+            $url .= '&transit_mode=' . rawurlencode(implode('|', (array) $transit_mode));
         }
 
         // transit_routing_preference: less_walking, fewer_transfers
-        $transit_routing_preference = isset($map['transit_routing_preference']) ? $map['transit_routing_preference'] : '';
-        if ($transit_routing_preference != '') {
-            $s = '';
-            foreach ($transit_routing_preference as $a) {
-                if ($s != '') {
-                    $s .= '|';
-                }
-                $s .= $a;
-            }
-            $url .= '&transit_routing_preference=' . rawurlencode($s);
+        $transit_routing_preference = $map['transit_routing_preference'] ?? '';
+        if ($transit_routing_preference != '' && $transit_routing_preference != []) {
+            $url .= '&transit_routing_preference=' . rawurlencode(implode('|', (array) $transit_routing_preference));
         }
 
-        $ok = $this->do_HttpRequest($url, $s);
-        return $s;
+        if ($this->do_HttpRequest($url, $result) == false) {
+            return '';
+        }
+        return (string) $result;
     }
 }
