@@ -1,5 +1,13 @@
 # Versions-Historie
 
+- 2.13 @ 18.12.2026 15:11
+  - Änderung: Konfigurationsformular: Panel „Protokollierung und Debug“ (Geheimnisse im Debug), Modul-Informationen und Ressourcenverbrauch im Experten-Bereich, Version in der Kopfzeile
+  - Änderung: Mindestversion Symcon 8.0
+  - update submodule CommonStubs
+    - Darstellungen statt Variablenprofilen
+    - Formular: Panel „Protokollierung und Debug“, Modul-Informationen als Dialog und auch im Debug
+    - bestehende Instanzen behalten beim Update die Variablenprofile (über `Migrate()`)
+
 - 2.12.1 @ 02.12.2026 12:56
   - Neu: im Panel "Information" lassen sich Geheimnisse (z. B. der API-Key) für eine einstellbare Zeit (in Stunden) unmaskiert im Debug anzeigen; ein Neustart setzt das zurück
   - update submodule CommonStubs
