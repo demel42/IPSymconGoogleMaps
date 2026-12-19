@@ -4,9 +4,9 @@
 	"name": "GoogleMaps",
 	"url": "https://github.com/demel42/IPSymconGoogleMaps",
 	"compatibility": {
-		"version": "8.0"
+		"version": "8.2"
 	},
-	"version": "2.13",
-	"build": 141,
-	"date": 1797603064
+	"version": "3.0",
+	"build": 142,
+	"date": 1797686267
 }

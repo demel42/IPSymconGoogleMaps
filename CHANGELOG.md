@@ -1,5 +1,12 @@
 # Versions-Historie
 
+- 3.0 @ 19.12.2026 14:17
+  - Änderung: Umstellung auf die Basisklasse `IPSModuleStrict`
+  - Änderung: Mindestversion Symcon 8.2
+  - interne Änderungen
+  - update submodule CommonStubs
+    - Unterstützung von `IPSModuleStrict`
+
 - 2.13 @ 18.12.2026 15:11
   - Änderung: Konfigurationsformular: Panel „Protokollierung und Debug“ (Geheimnisse im Debug), Modul-Informationen und Ressourcenverbrauch im Experten-Bereich, Version in der Kopfzeile
   - Änderung: Mindestversion Symcon 8.0

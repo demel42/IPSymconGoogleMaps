@@ -5,14 +5,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/common.php';
 require_once __DIR__ . '/../libs/local.php';
 
-class GoogleMaps extends IPSModule
+class GoogleMaps extends IPSModuleStrict
 {
     use GoogleMaps\StubsCommonLib;
     use GoogleMapsLocalLib;
 
     private static $STATICMAP_URL_MAXLEN = 8192;
 
-    public function __construct(string $InstanceID)
+    public function __construct(int $InstanceID)
     {
         parent::__construct($InstanceID);
 
@@ -24,7 +24,7 @@ class GoogleMaps extends IPSModule
         $this->CommonDestruct();
     }
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
 
@@ -47,7 +47,7 @@ class GoogleMaps extends IPSModule
         return $r;
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
 
@@ -124,7 +124,7 @@ class GoogleMaps extends IPSModule
         return $formActions;
     }
 
-    public function RequestAction($ident, $value)
+    public function RequestAction(string $ident, mixed $value): void
     {
         if ($this->CommonRequestAction($ident, $value)) {
             return;
@@ -276,7 +276,7 @@ class GoogleMaps extends IPSModule
         return ['lng' => $loc['longitude'], 'lat' => $loc['latitude']];
     }
 
-    public function GenerateDynamicMap(string $data)
+    public function GenerateDynamicMap(string $data): string
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
@@ -551,7 +551,7 @@ class GoogleMaps extends IPSModule
         return $html;
     }
 
-    public function GenerateStaticMap(string $data)
+    public function GenerateStaticMap(string $data): string
     {
         $url_maxlen = self::$STATICMAP_URL_MAXLEN;
 
@@ -686,7 +686,7 @@ class GoogleMaps extends IPSModule
         return $url;
     }
 
-    public function GenerateEmbededMap(string $data)
+    public function GenerateEmbededMap(string $data): string
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
@@ -745,7 +745,7 @@ class GoogleMaps extends IPSModule
         return $url;
     }
 
-    public function GetDistanceMatrix(string $data)
+    public function GetDistanceMatrix(string $data): string
     {
         $api_key = $this->ReadPropertyString('api_key');
         if ($api_key == '') {
