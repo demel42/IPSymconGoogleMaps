@@ -29,6 +29,7 @@ class GoogleMaps extends IPSModuleStrict
         parent::Create();
 
         $this->RegisterPropertyString('api_key', '');
+        $this->RegisterPropertyString('api_key_server', '');
 
         $this->RegisterAttributeString('UpdateInfo', json_encode([]));
         $this->RegisterAttributeString('ModuleStats', json_encode([]));
@@ -79,11 +80,11 @@ class GoogleMaps extends IPSModuleStrict
             return $formElements;
         }
 
+        $formElements[] = $this->GetSecretFormItem('api_key', 'API-Key', ['width' => '400px']);
+        $formElements[] = $this->GetSecretFormItem('api_key_server', 'API-Key for server requests (optional)', ['width' => '400px']);
         $formElements[] = [
-            'type'    => 'PasswordTextBox',
-            'width'   => '400px',
-            'name'    => 'api_key',
-            'caption' => 'API-Key',
+            'type'    => 'Label',
+            'caption' => 'The API-Key is used in the browser (maps); restrict it in the Google Cloud Console to websites (e.g. the Connect address). Server requests (DistanceMatrix) cannot be restricted to websites; for this a second key can be specified, otherwise the first one is used.',
         ];
 
         $formElements = array_merge($formElements, $this->GetLoggingDebugFormElements(true));
@@ -108,15 +109,6 @@ class GoogleMaps extends IPSModuleStrict
             'type'    => 'Button',
             'caption' => 'Verify Configuration',
             'onClick' => 'IPS_RequestAction(' . $this->InstanceID . ', "VerifyConfiguration", "");',
-        ];
-
-        $formActions[] = [
-            'type'     => 'ExpansionPanel',
-            'caption'  => 'Expert area',
-            'expanded' => false,
-            'items'    => [
-                $this->GetInformationFormItem(),
-            ],
         ];
 
         $formActions[] = $this->GetReferencesFormAction();
@@ -153,8 +145,14 @@ class GoogleMaps extends IPSModuleStrict
         $map = [
             'size' => '500x500',
         ];
+        // die Prüfung läuft auf dem Server: Referrer der Connect-Adresse, damit ein auf Websites eingeschränkter Key passt
+        $referer = $this->GetConnectUrl();
+        if ($referer != '') {
+            $referer = rtrim($referer, '/') . '/';
+        }
+
         $url = $this->GenerateStaticMap(json_encode($map));
-        $r = $url != '' ? $this->do_HttpRequest($url, $s) : false;
+        $r = $url != '' ? $this->do_HttpRequest($url, $s, $referer) : false;
         $this->SendDebug(__FUNCTION__, 'GenerateStaticMap(): status=' . $this->GetStatusText(), 0);
         $msg .= "\n" . ' - StaticMap: ' . ($r ? 'ok' : 'fail');
 
@@ -164,7 +162,7 @@ class GoogleMaps extends IPSModuleStrict
             'destination' => 'Barbarossaplatz 1, 50674 Köln, DE',
         ];
         $url = $this->GenerateEmbededMap(json_encode($map));
-        $r = $url != '' ? $this->do_HttpRequest($url, $s) : false;
+        $r = $url != '' ? $this->do_HttpRequest($url, $s, $referer) : false;
         $this->SendDebug(__FUNCTION__, 'GenerateEmbededMap(): status=' . $this->GetStatusText(), 0);
         $msg .= "\n" . ' - EmbededMap: ' . ($r ? 'ok' : 'fail');
 
@@ -196,13 +194,16 @@ class GoogleMaps extends IPSModuleStrict
         $this->PopupMessage($msg);
     }
 
-    private function do_HttpRequest($url, &$result)
+    private function do_HttpRequest($url, &$result, string $referer = '')
     {
-        $this->SendDebug(__FUNCTION__, 'http-get: url=' . $this->MaskApiKey($url), 0);
+        $this->SendDebug(__FUNCTION__, 'http-get: url=' . $this->MaskApiKey($url) . ($referer != '' ? ', referer=' . $referer : ''), 0);
         $time_start = microtime(true);
 
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
+        if ($referer != '') {
+            curl_setopt($ch, CURLOPT_REFERER, $referer);
+        }
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
         curl_setopt($ch, CURLOPT_HEADER, 0);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
@@ -211,9 +212,6 @@ class GoogleMaps extends IPSModuleStrict
         $cerrno = curl_errno($ch);
         $cerror = $cerrno ? curl_error($ch) : '';
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        if (IPS_GetKernelVersion() < 8.5) {
-            curl_close($ch);
-        }
 
         $duration = round(microtime(true) - $time_start, 2);
         $this->SendDebug(__FUNCTION__, ' => errno=' . $cerrno . ', httpcode=' . $httpcode . ', duration=' . $duration . 's', 0);
@@ -253,7 +251,17 @@ class GoogleMaps extends IPSModuleStrict
 
     private function MaskApiKey(string $s)
     {
-        return $this->MaskSecrets($s, [$this->ReadPropertyString('api_key')]);
+        return $this->MaskSecrets($s, [$this->ReadPropertyString('api_key'), $this->ReadPropertyString('api_key_server')]);
+    }
+
+    // Key für Abfragen, die der Server selbst macht (ohne Referrer); ohne eigenen Server-Key der allgemeine Key
+    private function GetServerApiKey(): string
+    {
+        $api_key = $this->ReadPropertyString('api_key_server');
+        if ($api_key == '') {
+            $api_key = $this->ReadPropertyString('api_key');
+        }
+        return $api_key;
     }
 
     private function DecodeMapData(string $func, string $data)
@@ -747,7 +755,7 @@ class GoogleMaps extends IPSModuleStrict
 
     public function GetDistanceMatrix(string $data): string
     {
-        $api_key = $this->ReadPropertyString('api_key');
+        $api_key = $this->GetServerApiKey();
         if ($api_key == '') {
             $this->LogMessage(__FUNCTION__ . ': a valid API-Key is required', KL_WARNING);
             return '';

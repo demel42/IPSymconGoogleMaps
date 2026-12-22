@@ -1,5 +1,14 @@
 # Versions-Historie
 
+- 3.1 @ 22.12.2026 15:20
+  - Neu: optionaler zweiter API-Key für Server-Abfragen (_GetDistanceMatrix_), damit der Key der Karten auf Websites eingeschränkt werden kann
+  - Neu: _Prüfe Konfiguration_ sendet die Connect-Adresse als Referrer
+  - Änderung: API-Keys werden verdeckt angezeigt (_einblenden_)
+  - Änderung: Konfigurationsformular – Modul-Informationen und Ressourcenverbrauch im Panel „Protokollierung und Debug“
+  - Änderung: README – Hinweise zur Absicherung der API-Keys; Beispiel _docs/GoogleMaps_GenerateDynamicMap_HtmlBox.php_ schreibt die Karte direkt in die HTMLBox statt über einen WebHook
+  - interne Änderungen
+  - update submodule CommonStubs
+
 - 3.0 @ 19.12.2026 14:17
   - Änderung: Umstellung auf die Basisklasse `IPSModuleStrict`
   - Änderung: Mindestversion Symcon 8.2

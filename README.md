@@ -118,11 +118,12 @@ Beispiel: [docs/GoogleMaps_GetDistanceMatrix.php](docs/GoogleMaps_GetDistanceMat
 
 | Eigenschaft               | Typ      | Standardwert | Beschreibung |
 | :-----------------------: | :-----:  | :----------: | :------------------------------------------------------------------: |
-| api_key                   | string   |              | API-Key von GoogleMaps |
+| api_key                   | string   |              | API-Key von GoogleMaps; wird im Browser verwendet (dynamische, statische und eingebettete Karte), verdeckt angezeigt, lesbar mit _einblenden_ |
+| api_key_server            | string   |              | optionaler zweiter API-Key für Abfragen, die der Server selbst macht (_GetDistanceMatrix_); leer: es wird _api_key_ verwendet |
 
 Bei ungültigen Daten (_$jsonData_ ist kein gültiges JSON) liefern alle Funktionen einen leeren String und schreiben eine Warnung ins Log.
 
-Zur Unterstützung der Konfiguration gibt es die Schaltfläche _Prüfe Konfiguration_, die versucht, einen entsprechenden HTTP-Call zu machen und so den API-Key und die Berechtigungen zu testen. Für __GoogleMaps_GenerateDynamicMap__ gibt es leider keine einfache Möglichkeit.
+Zur Unterstützung der Konfiguration gibt es die Schaltfläche _Prüfe Konfiguration_, die versucht, einen entsprechenden HTTP-Call zu machen und so den API-Key und die Berechtigungen zu testen (StaticMap und EmbededMap mit der Connect-Adresse als Referrer, damit ein auf Websites eingeschränkter Key passt). Für __GoogleMaps_GenerateDynamicMap__ gibt es leider keine einfache Möglichkeit.
 
 ## 6. Anhang
 
@@ -150,6 +151,14 @@ Achtung: diese Informationen stellen nur meine Meinung dar und natürlich übern
 Der API-Key kann hier https://developers.google.com/maps/documentation/javascript/get-api-key?hl=de erstellt werden.
 
 Für die Karten muss man die benötigten API's (siehe unten) aktivieren und ggfs in dem Projekt unter API-Beschränkungen eintragen.
+
+**Absicherung der API-Keys:** Der Key der Karten steht zwangsläufig im HTML, das der Browser lädt; wer ihn ausliest, könnte ihn auf fremde Kosten verwenden. Daher in der Google Cloud Console
+- unter _API-Einschränkungen_ nur die benötigten APIs freigeben: für den Key der Karten _Maps JavaScript API_, _Maps Static API_, _Maps Embed API_ und – für Routen in der dynamischen Karte, die der Browser berechnet – _Directions API_; für den Key der Server-Abfragen nur _Distance Matrix API_,
+- unter _Anwendungseinschränkungen_ den Key für die Karten auf _Websites_ einschränken, z. B. `https://<connect-id>.ipmagic.de/*` und die lokalen Adressen der Visualisierung (`http://<IP/Name>:3777/*`),
+- für Abfragen, die Symcon selbst macht (_GetDistanceMatrix_), einen zweiten Key verwenden (_API-Key für Server-Abfragen_): diese Abfragen senden keinen Referrer und funktionieren daher nicht mit einem auf Websites eingeschränkten Key; bei fester IP-Adresse lässt er sich auf diese einschränken,
+- unter _Kontingente_ Tageslimits setzen und ein Budget mit Benachrichtigung einrichten – das begrenzt den Schaden auch dann, wenn ein Key missbraucht wird. Das gilt besonders für die _Maps Static API_: Google lässt Anfragen ohne Referrer dort auch bei einem auf Websites eingeschränkten Key zu.
+
+Eine Karte nicht über einen WebHook ausliefern, sondern das HTML direkt in eine HTMLBox-Variable schreiben (siehe _docs/GoogleMaps_GenerateDynamicMap_HtmlBox.php_): ein WebHook ist über die Connect-Adresse für jeden erreichbar, der die Adresse kennt.
 
 ![API-Library](docs/API-Library.png?raw=true "Bibliothek")
 ![API-Accesscontrol](docs/API-Accesscontrol.png?raw=true "Übersicht")
