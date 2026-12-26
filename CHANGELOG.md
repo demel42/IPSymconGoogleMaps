@@ -1,5 +1,11 @@
 # Versions-Historie
 
+- 3.1.1 @ 26.12.2026 16:28
+  - interne Änderungen
+    - Übersetzungsdateien: eindeutige Gliederungs-Marker (gültiges JSON)
+  - update submodule CommonStubs
+    - Zuordnung des WebHooks prüfbar, Listen im Formular (Referenzen, Ressourcenverbrauch) 5 bis 20 Zeilen hoch
+
 - 3.1 @ 22.12.2026 15:20
   - Neu: optionaler zweiter API-Key für Server-Abfragen (_GetDistanceMatrix_), damit der Key der Karten auf Websites eingeschränkt werden kann
   - Neu: _Prüfe Konfiguration_ sendet die Connect-Adresse als Referrer

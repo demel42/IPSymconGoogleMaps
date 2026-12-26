@@ -3,7 +3,7 @@
 		"de": {
 			"Google Maps": "Google Maps",
 
-			"__function__": "CheckConfiguration",
+			"__function: CheckConfiguration__": "",
 			"API-Key must be specified": "API-Key muss angegeben sein",
 
 			"__elements__": "",
@@ -15,7 +15,7 @@
 			"__actions__": "",
 			"Verify Configuration": "Prüfe Konfiguration",
 
-			"__function__": "VerifyConfiguration",
+			"__function: VerifyConfiguration__": "",
 			"Status": "Status",
 			"no simple method to check avail": "keine einfache Prüfmethode verfügbar",
 
