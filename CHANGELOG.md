@@ -1,5 +1,8 @@
 # Versions-Historie
 
+- 3.2 @ 27.12.2026 18:33
+  - Neu: optionales Signatur-Geheimnis für statische Karten (_GenerateStaticMap_ signiert die URL); damit lassen sich in der Google Cloud Console unsignierte Anfragen sperren
+
 - 3.1.1 @ 26.12.2026 16:28
   - interne Änderungen
     - Übersetzungsdateien: eindeutige Gliederungs-Marker (gültiges JSON)

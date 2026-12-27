@@ -30,6 +30,7 @@ class GoogleMaps extends IPSModuleStrict
 
         $this->RegisterPropertyString('api_key', '');
         $this->RegisterPropertyString('api_key_server', '');
+        $this->RegisterPropertyString('signing_secret', '');
 
         $this->RegisterAttributeString('UpdateInfo', json_encode([]));
         $this->RegisterAttributeString('ModuleStats', json_encode([]));
@@ -43,6 +44,12 @@ class GoogleMaps extends IPSModuleStrict
         if ($api_key == '') {
             $this->SendDebug(__FUNCTION__, '"api_key" is needed', 0);
             $r[] = $this->Translate('API-Key must be specified');
+        }
+
+        $signing_secret = $this->ReadPropertyString('signing_secret');
+        if ($signing_secret != '' && $this->DecodeSigningSecret($signing_secret) == '') {
+            $this->SendDebug(__FUNCTION__, '"signing_secret" is invalid', 0);
+            $r[] = $this->Translate('URL signing secret is invalid');
         }
 
         return $r;
@@ -82,9 +89,14 @@ class GoogleMaps extends IPSModuleStrict
 
         $formElements[] = $this->GetSecretFormItem('api_key', 'API-Key', ['width' => '400px']);
         $formElements[] = $this->GetSecretFormItem('api_key_server', 'API-Key for server requests (optional)', ['width' => '400px']);
+        $formElements[] = $this->GetSecretFormItem('signing_secret', 'URL signing secret (Static Maps, optional)', ['width' => '400px']);
         $formElements[] = [
             'type'    => 'Label',
             'caption' => 'The API-Key is used in the browser (maps); restrict it in the Google Cloud Console to websites (e.g. the Connect address). Server requests (DistanceMatrix) cannot be restricted to websites; for this a second key can be specified, otherwise the first one is used.',
+        ];
+        $formElements[] = [
+            'type'    => 'Label',
+            'caption' => 'With the URL signing secret the static maps are signed; unsigned requests can then be blocked in the Google Cloud Console.',
         ];
 
         $formElements = array_merge($formElements, $this->GetLoggingDebugFormElements(true));
@@ -155,6 +167,9 @@ class GoogleMaps extends IPSModuleStrict
         $r = $url != '' ? $this->do_HttpRequest($url, $s, $referer) : false;
         $this->SendDebug(__FUNCTION__, 'GenerateStaticMap(): status=' . $this->GetStatusText(), 0);
         $msg .= "\n" . ' - StaticMap: ' . ($r ? 'ok' : 'fail');
+        if ($this->ReadPropertyString('signing_secret') != '') {
+            $msg .= ' (' . $this->Translate('signed') . ')';
+        }
 
         // GenerateEmbededMap
         $map = [
@@ -251,7 +266,36 @@ class GoogleMaps extends IPSModuleStrict
 
     private function MaskApiKey(string $s)
     {
-        return $this->MaskSecrets($s, [$this->ReadPropertyString('api_key'), $this->ReadPropertyString('api_key_server')]);
+        return $this->MaskSecrets($s, [$this->ReadPropertyString('api_key'), $this->ReadPropertyString('api_key_server'), $this->ReadPropertyString('signing_secret')]);
+    }
+
+    // Signatur-Geheimnis der Google Cloud Console (base64url); liefert die Rohdaten oder '' bei ungültigem Wert
+    private function DecodeSigningSecret(string $secret): string
+    {
+        $secret = trim($secret);
+        if (preg_match('/^[A-Za-z0-9_-]+={0,2}$/', $secret) !== 1) {
+            return '';
+        }
+        $raw = base64_decode(strtr($secret, '-_', '+/'), true);
+        return $raw === false ? '' : $raw;
+    }
+
+    // URL-Signierung (HMAC-SHA1 über Pfad und Query, base64url), siehe https://developers.google.com/maps/documentation/maps-static/digital-signature
+    private function SignUrl(string $url): string
+    {
+        $signing_secret = $this->ReadPropertyString('signing_secret');
+        if ($signing_secret == '') {
+            return $url;
+        }
+        $secret = $this->DecodeSigningSecret($signing_secret);
+        if ($secret == '') {
+            $this->SendDebug(__FUNCTION__, 'invalid signing secret, url not signed', 0);
+            return $url;
+        }
+        $parts = parse_url($url);
+        $to_sign = ($parts['path'] ?? '') . '?' . ($parts['query'] ?? '');
+        $signature = strtr(base64_encode(hash_hmac('sha1', $to_sign, $secret, true)), '+/', '-_');
+        return $url . '&signature=' . $signature;
     }
 
     // Key für Abfragen, die der Server selbst macht (ohne Referrer); ohne eigenen Server-Key der allgemeine Key
@@ -562,6 +606,10 @@ class GoogleMaps extends IPSModuleStrict
     public function GenerateStaticMap(string $data): string
     {
         $url_maxlen = self::$STATICMAP_URL_MAXLEN;
+        if ($this->ReadPropertyString('signing_secret') != '') {
+            // Platz für '&signature=' und 28 Zeichen Signatur
+            $url_maxlen -= 39;
+        }
 
         $url = 'https://maps.googleapis.com/maps/api/staticmap?key=';
 
@@ -688,7 +736,8 @@ class GoogleMaps extends IPSModuleStrict
             $this->LogMessage(__FUNCTION__ . ': size of url=' . $l_url . ' exceeded, max=' . $url_maxlen, KL_WARNING);
             $url = '';
         } else {
-            $this->SendDebug(__FUNCTION__, 'size of url=' . $l_url . ', url=' . $this->MaskApiKey($url), 0);
+            $url = $this->SignUrl($url);
+            $this->SendDebug(__FUNCTION__, 'size of url=' . strlen($url) . ', url=' . $this->MaskApiKey($url), 0);
         }
 
         return $url;

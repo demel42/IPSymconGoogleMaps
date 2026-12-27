@@ -120,6 +120,7 @@ Beispiel: [docs/GoogleMaps_GetDistanceMatrix.php](docs/GoogleMaps_GetDistanceMat
 | :-----------------------: | :-----:  | :----------: | :------------------------------------------------------------------: |
 | api_key                   | string   |              | API-Key von GoogleMaps; wird im Browser verwendet (dynamische, statische und eingebettete Karte), verdeckt angezeigt, lesbar mit _einblenden_ |
 | api_key_server            | string   |              | optionaler zweiter API-Key für Abfragen, die der Server selbst macht (_GetDistanceMatrix_); leer: es wird _api_key_ verwendet |
+| signing_secret            | string   |              | optionales Signatur-Geheimnis (_URL signing secret_) der Maps Static API; ist es angegeben, signiert _GenerateStaticMap_ die URL (`&signature=…`); verdeckt angezeigt |
 
 Bei ungültigen Daten (_$jsonData_ ist kein gültiges JSON) liefern alle Funktionen einen leeren String und schreiben eine Warnung ins Log.
 
@@ -157,6 +158,7 @@ Für die Karten muss man die benötigten API's (siehe unten) aktivieren und ggfs
 - unter _Anwendungseinschränkungen_ den Key für die Karten auf _Websites_ einschränken, z. B. `https://<connect-id>.ipmagic.de/*` und die lokalen Adressen der Visualisierung (`http://<IP/Name>:3777/*`),
 - für Abfragen, die Symcon selbst macht (_GetDistanceMatrix_), einen zweiten Key verwenden (_API-Key für Server-Abfragen_): diese Abfragen senden keinen Referrer und funktionieren daher nicht mit einem auf Websites eingeschränkten Key; bei fester IP-Adresse lässt er sich auf diese einschränken,
 - unter _Kontingente_ Tageslimits setzen und ein Budget mit Benachrichtigung einrichten – das begrenzt den Schaden auch dann, wenn ein Key missbraucht wird. Das gilt besonders für die _Maps Static API_: Google lässt Anfragen ohne Referrer dort auch bei einem auf Websites eingeschränkten Key zu.
+- für die _Maps Static API_ das Signatur-Geheimnis verwenden: in der Google Cloud Console unter _Google Maps Platform_ → _Schlüssel und Anmeldedaten_ oben die API _Maps Static API_ auswählen; im Abschnitt _URL-Signatur-Secret_ steht das _Aktuelle Secret_. Dieses im Modul als _Signatur-Geheimnis_ eintragen. Das Geheimnis bleibt auf dem Server, im Browser steht nur die fertige Signatur. Danach unter _Google Maps Platform_ → _Kontingente_ bei der _Maps Static API_ den Wert _Unsigned requests (if URL signing secret is defined) per day_ auf 0 setzen; Google lehnt unsignierte Anfragen dann mit _403 Forbidden_ ab, ein ausgelesener Key ist für statische Karten wertlos. Die Schaltfläche _Nutzung ohne Signatur zulassen_ bei dem Secret nicht verwenden: sie lässt unsignierte Anfragen wieder zu und deaktiviert das Secret nach 24 Stunden endgültig. Eine signierte URL lässt sich nicht verändern (z. B. andere Größe oder Position), sie gilt nur genau so, wie sie erzeugt wurde.
 
 Eine Karte nicht über einen WebHook ausliefern, sondern das HTML direkt in eine HTMLBox-Variable schreiben (siehe _docs/GoogleMaps_GenerateDynamicMap_HtmlBox.php_): ein WebHook ist über die Connect-Adresse für jeden erreichbar, der die Adresse kennt.
 
