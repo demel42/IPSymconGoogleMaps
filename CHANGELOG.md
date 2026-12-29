@@ -1,5 +1,12 @@
 # Versions-Historie
 
+- 3.3 @ 29.12.2026 11:58
+  - Neu: _GetDistanceMatrix_ kann die _Routes API_ verwenden (Einstellung _use_routes_api_, Vorgabe für neue Instanzen); die _Distance Matrix API_ lässt sich in neuen Google-Projekten nicht mehr aktivieren. Das Ergebnis bleibt im bisherigen Format, bestehende Instanzen bleiben bei der _Distance Matrix API_
+  - Neu: Funktion _GetRouteMatrix_ liefert die Antwort der _Routes API_ unverändert
+  - Neu: Routen in der dynamischen Karte über die _Routes API_ (`Route.computeRoutes()`), wenn _use_routes_api_ gesetzt ist; die Angaben in `directions` bleiben gleich
+  - Änderung: Beispiele – _docs/GoogleMaps_GetDistanceMatrix.php_ mit Auswertung des Ergebnisses, _docs/GoogleMaps_GenerateDynamicMapDirections_WebHook.php_ mit `polyline_options` und berichtigten Werten
+  - Fix: Beispiel _docs/GoogleMaps_GetDistanceMatrix.php_ (Tippfehler `strtotime`)
+
 - 3.2 @ 27.12.2026 18:33
   - Neu: optionales Signatur-Geheimnis für statische Karten (_GenerateStaticMap_ signiert die URL); damit lassen sich in der Google Cloud Console unsignierte Anfragen sperren
 

@@ -31,9 +31,26 @@ class GoogleMaps extends IPSModuleStrict
         $this->RegisterPropertyString('api_key', '');
         $this->RegisterPropertyString('api_key_server', '');
         $this->RegisterPropertyString('signing_secret', '');
+        $this->RegisterPropertyBoolean('use_routes_api', true);
 
         $this->RegisterAttributeString('UpdateInfo', json_encode([]));
         $this->RegisterAttributeString('ModuleStats', json_encode([]));
+    }
+
+    // bestehende Instanz (Update auf v3.3): bleibt bei der Distance Matrix API, neue Instanzen nutzen die Routes API
+    public function Migrate(string $JSONData): string
+    {
+        parent::Migrate($JSONData);
+
+        $data = $this->MigrateDecode($JSONData);
+        if ($data == false) {
+            return '';
+        }
+        if (isset($data['configuration']['use_routes_api'])) {
+            return '';
+        }
+        $data['configuration']['use_routes_api'] = false;
+        return $this->MigrateEncode($data);
     }
 
     private function CheckModuleConfiguration()
@@ -89,6 +106,11 @@ class GoogleMaps extends IPSModuleStrict
 
         $formElements[] = $this->GetSecretFormItem('api_key', 'API-Key', ['width' => '400px']);
         $formElements[] = $this->GetSecretFormItem('api_key_server', 'API-Key for server requests (optional)', ['width' => '400px']);
+        $formElements[] = [
+            'type'    => 'CheckBox',
+            'name'    => 'use_routes_api',
+            'caption' => 'Use Routes API (instead of the Distance Matrix API and Directions API, which can no longer be activated in new Google projects)',
+        ];
         $formElements[] = $this->GetSecretFormItem('signing_secret', 'URL signing secret (Static Maps, optional)', ['width' => '400px']);
         $formElements[] = [
             'type'    => 'Label',
@@ -192,32 +214,45 @@ class GoogleMaps extends IPSModuleStrict
         $s = $this->GetDistanceMatrix(json_encode($map));
         $this->SendDebug(__FUNCTION__, 'GetDistanceMatrix(): result=' . $s, 0);
         $this->SendDebug(__FUNCTION__, 'GetDistanceMatrix(): status=' . $this->GetStatusText(), 0);
+        $api = $this->ReadPropertyBoolean('use_routes_api') ? 'Routes API' : 'Distance Matrix API';
         $jdata = @json_decode($s, true);
         if ($jdata != false) {
             $status = (string) ($jdata['status'] ?? '');
-            if ($status == 'OK') {
-                $msg .= "\n" . ' - DistanceMatrix: ok';
+            $el_status = (string) $this->GetArrayElem($jdata, 'rows.0.elements.0.status', '');
+            if ($status == 'OK' && $el_status == 'OK') {
+                $msg .= "\n" . ' - DistanceMatrix (' . $api . '): ok';
             } else {
                 $err = (string) ($jdata['error_message'] ?? '');
-                $msg .= "\n" . ' - DistanceMatrix: ' . $status . ($err != '' ? ' (' . $err . ')' : '');
+                $msg .= "\n" . ' - DistanceMatrix (' . $api . '): ' . ($status == 'OK' ? $el_status : $status) . ($err != '' ? ' (' . $err . ')' : '');
             }
         } else {
-            $msg .= "\n" . ' - DistanceMatrix: fail';
+            $msg .= "\n" . ' - DistanceMatrix (' . $api . '): fail';
         }
 
         $this->SendDebug(__FUNCTION__, 'final: status =' . $this->GetStatusText(), 0);
         $this->PopupMessage($msg);
     }
 
-    private function do_HttpRequest($url, &$result, string $referer = '')
+    private function do_HttpRequest($url, &$result, string $referer = '', ?string $postdata = null, array $headers = [])
     {
-        $this->SendDebug(__FUNCTION__, 'http-get: url=' . $this->MaskApiKey($url) . ($referer != '' ? ', referer=' . $referer : ''), 0);
+        $this->SendDebug(__FUNCTION__, 'http-' . ($postdata === null ? 'get' : 'post') . ': url=' . $this->MaskApiKey($url) . ($referer != '' ? ', referer=' . $referer : ''), 0);
+        if ($postdata !== null) {
+            $this->SendDebug(__FUNCTION__, '    headers=' . $this->MaskApiKey(print_r($headers, true)), 0);
+            $this->SendDebug(__FUNCTION__, '    postdata=' . $postdata, 0);
+        }
         $time_start = microtime(true);
 
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
         if ($referer != '') {
             curl_setopt($ch, CURLOPT_REFERER, $referer);
+        }
+        if ($postdata !== null) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $postdata);
+        }
+        if ($headers != []) {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         }
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
         curl_setopt($ch, CURLOPT_HEADER, 0);
@@ -453,7 +488,13 @@ class GoogleMaps extends IPSModuleStrict
             }
         }
 
-        // Karte mit Routen
+        // Karte mit Routen über die Routes API (Route.computeRoutes())
+        if ($directions != '' && $this->ReadPropertyBoolean('use_routes_api')) {
+            $html .= $this->DynamicMapRoutesJS($directions);
+            $directions = '';
+        }
+
+        // Karte mit Routen über die Directions API (DirectionsService)
         if ($directions != '') {
             $request = [];
             if (isset($directions['origin'])) {
@@ -815,6 +856,10 @@ class GoogleMaps extends IPSModuleStrict
             return '';
         }
 
+        if ($this->ReadPropertyBoolean('use_routes_api')) {
+            return $this->RouteMatrix2DistanceMatrix($map, $this->CallRouteMatrix($map, $api_key));
+        }
+
         $url = 'https://maps.googleapis.com/maps/api/distancematrix/json?key=' . $api_key;
 
         // language: en, de, ...
@@ -887,5 +932,422 @@ class GoogleMaps extends IPSModuleStrict
             return '';
         }
         return (string) $result;
+    }
+    // wie GetDistanceMatrix(), aber über die Routes API und mit deren unveränderter Antwort (JSON-Liste der Elemente)
+    public function GetRouteMatrix(string $data): string
+    {
+        $api_key = $this->GetServerApiKey();
+        if ($api_key == '') {
+            $this->LogMessage(__FUNCTION__ . ': a valid API-Key is required', KL_WARNING);
+            return '';
+        }
+
+        $map = $this->DecodeMapData(__FUNCTION__, $data);
+        if ($map === false) {
+            return '';
+        }
+
+        $r = $this->CallRouteMatrix($map, $api_key);
+        return $r['ok'] ? $r['body'] : '';
+    }
+
+    private function RouteMatrixWaypoint($point)
+    {
+        if (is_array($point) && isset($point['lat']) && isset($point['lng'])) {
+            return [
+                'location' => [
+                    'latLng' => [
+                        'latitude'  => (float) $point['lat'],
+                        'longitude' => (float) $point['lng'],
+                    ],
+                ],
+            ];
+        }
+        return ['address' => (string) $point];
+    }
+
+    private function RouteMatrixPoint2String($point)
+    {
+        if (is_array($point) && isset($point['lat']) && isset($point['lng'])) {
+            return $this->format_float((float) $point['lat'], 6) . ',' . $this->format_float((float) $point['lng'], 6);
+        }
+        return (string) $point;
+    }
+
+    // Abfrage computeRouteMatrix der Routes API; die Angaben in $map entsprechen denen von GetDistanceMatrix()
+    //   Ergebnis: ['ok' => bool, 'traffic' => bool, 'body' => Antwort (JSON)]
+    private function CallRouteMatrix(array $map, string $api_key)
+    {
+        $modes = [
+            'driving'   => 'DRIVE',
+            'walking'   => 'WALK',
+            'bicycling' => 'BICYCLE',
+            'transit'   => 'TRANSIT',
+        ];
+        $mode = strtolower((string) ($map['mode'] ?? 'driving'));
+        $travelMode = $modes[$mode] ?? 'DRIVE';
+
+        $origin = ['waypoint' => $this->RouteMatrixWaypoint($map['origin'] ?? '')];
+        $modifiers = [];
+        foreach ((array) ($map['avoid'] ?? []) as $avoid) {
+            switch ($avoid) {
+                case 'tolls':
+                    $modifiers['avoidTolls'] = true;
+                    break;
+                case 'highways':
+                    $modifiers['avoidHighways'] = true;
+                    break;
+                case 'ferries':
+                    $modifiers['avoidFerries'] = true;
+                    break;
+            }
+        }
+        if ($modifiers != []) {
+            $origin['routeModifiers'] = $modifiers;
+        }
+
+        $request = [
+            'origins'      => [$origin],
+            'destinations' => [
+                ['waypoint' => $this->RouteMatrixWaypoint($map['destination'] ?? '')],
+            ],
+            'travelMode'   => $travelMode,
+            'languageCode' => 'de',
+            'units'        => 'METRIC',
+        ];
+
+        $traffic = false;
+        $departure_time = $map['departure_time'] ?? '';
+        if ($departure_time != '') {
+            $ts = $departure_time == 'now' ? time() : (int) $departure_time;
+            if ($travelMode == 'DRIVE') {
+                // verkehrsabhängige Reisedauer (entspricht duration_in_traffic der Distance Matrix API)
+                $traffic = true;
+                if (isset($map['traffic_model'])) {
+                    $request['routingPreference'] = 'TRAFFIC_AWARE_OPTIMAL';
+                    $request['trafficModel'] = strtoupper((string) $map['traffic_model']);
+                } else {
+                    $request['routingPreference'] = 'TRAFFIC_AWARE';
+                }
+            }
+            if ($ts > time() || $travelMode == 'TRANSIT') {
+                $request['departureTime'] = gmdate('Y-m-d\TH:i:s\Z', $ts);
+            }
+        }
+
+        if ($travelMode == 'TRANSIT') {
+            if (isset($map['arrival_time']) && isset($request['departureTime']) == false) {
+                $request['arrivalTime'] = gmdate('Y-m-d\TH:i:s\Z', (int) $map['arrival_time']);
+            }
+            $transit_modes = [
+                'bus'    => 'BUS',
+                'subway' => 'SUBWAY',
+                'train'  => 'TRAIN',
+                'tram'   => 'LIGHT_RAIL',
+                'rail'   => 'RAIL',
+            ];
+            $prefs = [];
+            foreach ((array) ($map['transit_mode'] ?? []) as $tm) {
+                if (isset($transit_modes[$tm])) {
+                    $prefs['allowedTravelModes'][] = $transit_modes[$tm];
+                }
+            }
+            $trp = (string) ($map['transit_routing_preference'] ?? '');
+            if ($trp != '') {
+                $prefs['routingPreference'] = strtoupper($trp);
+            }
+            if ($prefs != []) {
+                $request['transitPreferences'] = $prefs;
+            }
+        } elseif (isset($map['arrival_time'])) {
+            $this->SendDebug(__FUNCTION__, '"arrival_time" is only supported with mode "transit", ignored', 0);
+        }
+
+        $url = 'https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix';
+        $headers = [
+            'Content-Type: application/json',
+            'X-Goog-Api-Key: ' . $api_key,
+            'X-Goog-FieldMask: originIndex,destinationIndex,status,condition,distanceMeters,duration,staticDuration,localizedValues',
+        ];
+        $ok = $this->do_HttpRequest($url, $result, '', (string) json_encode($request), $headers);
+        $this->SendDebug(__FUNCTION__, 'result=' . $result, 0);
+
+        return [
+            'ok'      => $ok,
+            'traffic' => $traffic,
+            'body'    => (string) $result,
+        ];
+    }
+
+    // Antwort der Routes API in das Format der Distance Matrix API umsetzen, damit bestehende Scripte weiterlaufen
+    private function RouteMatrix2DistanceMatrix(array $map, array $r)
+    {
+        $jdata = @json_decode($r['body'], true);
+
+        if ($r['ok'] == false || is_array($jdata) == false || isset($jdata['error'])) {
+            $states = [
+                'PERMISSION_DENIED'  => 'REQUEST_DENIED',
+                'UNAUTHENTICATED'    => 'REQUEST_DENIED',
+                'INVALID_ARGUMENT'   => 'INVALID_REQUEST',
+                'RESOURCE_EXHAUSTED' => 'OVER_QUERY_LIMIT',
+            ];
+            $err_status = (string) $this->GetArrayElem($jdata, 'error.status', '');
+            $err_message = (string) $this->GetArrayElem($jdata, 'error.message', '');
+            if ($err_status == '' && $err_message == '') {
+                return '';
+            }
+            $ret = [
+                'destination_addresses' => [],
+                'origin_addresses'      => [],
+                'rows'                  => [],
+                'status'                => $states[$err_status] ?? 'UNKNOWN_ERROR',
+                'error_message'         => $err_message,
+            ];
+            return (string) json_encode($ret, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        $secs = function ($s)
+        {
+            return (int) round((float) rtrim((string) $s, 's'));
+        };
+
+        $element = ['status' => 'NOT_FOUND'];
+        foreach ($jdata as $e) {
+            if ((int) ($e['originIndex'] ?? 0) != 0 || (int) ($e['destinationIndex'] ?? 0) != 0) {
+                continue;
+            }
+            $condition = (string) ($e['condition'] ?? '');
+            if ($condition == 'ROUTE_EXISTS') {
+                $element = [
+                    'distance' => [
+                        'text'  => (string) $this->GetArrayElem($e, 'localizedValues.distance.text', ''),
+                        'value' => (int) ($e['distanceMeters'] ?? 0),
+                    ],
+                    'duration' => [
+                        'text'  => (string) $this->GetArrayElem($e, 'localizedValues.staticDuration.text', ''),
+                        'value' => $secs($e['staticDuration'] ?? ($e['duration'] ?? '0s')),
+                    ],
+                ];
+                if ($r['traffic']) {
+                    $element['duration_in_traffic'] = [
+                        'text'  => (string) $this->GetArrayElem($e, 'localizedValues.duration.text', ''),
+                        'value' => $secs($e['duration'] ?? '0s'),
+                    ];
+                }
+                $element['status'] = 'OK';
+            } elseif ($condition == 'ROUTE_NOT_FOUND') {
+                $element = ['status' => 'ZERO_RESULTS'];
+            } else {
+                $element = ['status' => 'NOT_FOUND'];
+                $msg = (string) $this->GetArrayElem($e, 'status.message', '');
+                if ($msg != '') {
+                    $element['error_message'] = $msg;
+                }
+            }
+        }
+
+        $ret = [
+            // die Routes API liefert keine aufgelösten Adressen, daher die Angaben der Anfrage
+            'destination_addresses' => [$this->RouteMatrixPoint2String($map['destination'] ?? '')],
+            'origin_addresses'      => [$this->RouteMatrixPoint2String($map['origin'] ?? '')],
+            'rows'                  => [
+                ['elements' => [$element]],
+            ],
+            'status'                => 'OK',
+        ];
+        return (string) json_encode($ret, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    // Punkt der dynamischen Karte: Adresse (string) oder ['lat' => ..., 'lng' => ...] (LatLngLiteral)
+    private function DynamicMapPoint($point)
+    {
+        if (is_array($point) && isset($point['lat']) && isset($point['lng'])) {
+            return [
+                'lat' => (float) $this->format_float((float) $point['lat'], 6),
+                'lng' => (float) $this->format_float((float) $point['lng'], 6),
+            ];
+        }
+        return (string) $point;
+    }
+
+    // JavaScript für eine Route in der dynamischen Karte über die Routes API; die Angaben in $directions entsprechen
+    //   denen der Directions API (DirectionsRequest) und werden auf ComputeRoutesRequest umgesetzt
+    private function DynamicMapRoutesJS(array $directions)
+    {
+        $request = [];
+        $request['origin'] = $this->DynamicMapPoint($directions['origin'] ?? '');
+        $request['destination'] = $this->DynamicMapPoint($directions['destination'] ?? '');
+
+        $travelMode = strtoupper((string) $this->GetArrayElem($directions, 'travelMode', 'DRIVING'));
+        if (in_array($travelMode, ['DRIVING', 'BICYCLING', 'TRANSIT', 'WALKING']) == false) {
+            $this->LogMessage(__FUNCTION__ . ': unknown travelMode "' . $travelMode . '"', KL_WARNING);
+            $travelMode = 'DRIVING';
+        }
+        $request['travelMode'] = $travelMode;
+
+        $fields = ['path', 'legs', 'viewport'];
+
+        $intermediates = [];
+        foreach ((array) ($directions['waypoints'] ?? []) as $waypoint) {
+            $intermediates[] = [
+                'location' => $this->DynamicMapPoint($waypoint['location'] ?? ''),
+                'via'      => (bool) ($waypoint['stopover'] ?? true) == false,
+            ];
+        }
+        if ($intermediates != []) {
+            $request['intermediates'] = $intermediates;
+            if ((bool) ($directions['optimizeWaypoints'] ?? false)) {
+                $request['optimizeWaypointOrder'] = true;
+                $fields[] = 'optimizedIntermediateWaypointIndices';
+            }
+        } elseif ((bool) $this->GetArrayElem($directions, 'provideRouteAlternatives', false)) {
+            $request['computeAlternativeRoutes'] = true;
+        }
+
+        $dates = [];
+        $traffic_model = '';
+        if ($travelMode == 'DRIVING') {
+            $modifiers = [];
+            foreach (['avoidTolls', 'avoidFerries', 'avoidHighways'] as $key) {
+                if ((bool) $this->GetArrayElem($directions, $key, false)) {
+                    $modifiers[$key] = true;
+                }
+            }
+            if ($modifiers != []) {
+                $request['routeModifiers'] = $modifiers;
+            }
+            if (isset($directions['drivingOptions'])) {
+                $o = $directions['drivingOptions'];
+                $request['routingPreference'] = 'TRAFFIC_AWARE';
+                if (isset($o['trafficModel'])) {
+                    $models = [
+                        'bestguess'   => 'BEST_GUESS',
+                        'best_guess'  => 'BEST_GUESS',
+                        'pessimistic' => 'PESSIMISTIC',
+                        'optimistic'  => 'OPTIMISTIC',
+                    ];
+                    $model = $models[strtolower((string) $o['trafficModel'])] ?? '';
+                    if ($model != '') {
+                        $request['routingPreference'] = 'TRAFFIC_AWARE_OPTIMAL';
+                        // der Wert wird im Browser über die Konstante google.maps.TrafficModel gesetzt (siehe unten)
+                        $traffic_model = $model;
+                    }
+                }
+                // eine Abfahrtszeit in der Vergangenheit lehnt die Routes API ab, ohne Angabe gilt "jetzt"
+                if (isset($o['departureTime']) && is_numeric($o['departureTime']) && (int) $o['departureTime'] > time() + 60) {
+                    $dates['departureTime'] = (int) $o['departureTime'];
+                }
+            }
+        }
+        if ($travelMode == 'TRANSIT' && isset($directions['transitOptions'])) {
+            $o = $directions['transitOptions'];
+            if (isset($o['arrivalTime']) && is_numeric($o['arrivalTime'])) {
+                $dates['arrivalTime'] = (int) $o['arrivalTime'];
+            } elseif (isset($o['departureTime']) && is_numeric($o['departureTime'])) {
+                $dates['departureTime'] = (int) $o['departureTime'];
+            }
+            $pref = [];
+            $modes = [
+                'bus'    => 'BUS',
+                'rail'   => 'RAIL',
+                'subway' => 'SUBWAY',
+                'train'  => 'TRAIN',
+                'tram'   => 'LIGHT_RAIL',
+            ];
+            foreach ((array) ($o['modes'] ?? []) as $m) {
+                $m = $modes[strtolower((string) $m)] ?? '';
+                if ($m != '') {
+                    $pref['allowedTransitModes'][] = $m;
+                }
+            }
+            if (isset($o['routingPreference'])) {
+                $pref['routingPreference'] = strtoupper((string) $o['routingPreference']);
+            }
+            if ($pref != []) {
+                $request['transitPreference'] = $pref;
+            }
+        }
+
+        $request['fields'] = $fields;
+
+        $polyline_options = $directions['polyline_options'] ?? [];
+        if (is_array($polyline_options) == false || $polyline_options == []) {
+            $polyline_options = new stdClass();
+        }
+
+        $this->SendDebug(__FUNCTION__, 'request=' . json_encode($request) . ', dates=' . json_encode($dates), 0);
+
+        $js = '
+            google.maps.importLibrary("routes").then(function(lib) {
+                var request = ' . json_encode($request) . ';';
+        foreach ($dates as $key => $ts) {
+            $js .= '
+                request["' . $key . '"] = new Date(' . ($ts * 1000) . ');';
+        }
+        if ($traffic_model != '') {
+            $js .= '
+                request["trafficModel"] = (google.maps.TrafficModel && google.maps.TrafficModel[' . json_encode($traffic_model) . ']) || ' . json_encode($traffic_model) . ';';
+        }
+        $js .= '
+                return lib.Route.computeRoutes(request);
+            }).then(function(result) {
+                var routes = result.routes || [];
+                if (routes.length == 0) {
+                    console.warn("computeRoutes: no route found");
+                    return;
+                }
+                var polylineOptions = ' . json_encode($polyline_options) . ';
+                // Alternativen blasser, die eigentliche Route zuletzt (liegt oben)
+                for (var r = routes.length - 1; r >= 0; r--) {
+                    var opts = Object.assign({}, polylineOptions);
+                    if (r > 0) {
+                        opts.strokeOpacity = 0.4;
+                    }
+                    routes[r].createPolylines({ polylineOptions: opts }).forEach(function(polyline) {
+                        polyline.setMap(map);
+                    });
+                }
+                var route = routes[0];
+                var coord = function(p) {
+                    return {
+                        lat: typeof p.lat == "function" ? p.lat() : p.lat,
+                        lng: typeof p.lng == "function" ? p.lng() : p.lng
+                    };
+                };
+                // Markierungen A, B, ... am Start, an den Zwischenzielen und am Ziel
+                var points = [];
+                (route.legs || []).forEach(function(leg, i) {
+                    if (leg.path && leg.path.length) {
+                        if (i == 0) {
+                            points.push(leg.path[0]);
+                        }
+                        points.push(leg.path[leg.path.length - 1]);
+                    }
+                });
+                if (points.length == 0 && route.path && route.path.length) {
+                    points.push(route.path[0]);
+                    points.push(route.path[route.path.length - 1]);
+                }
+                points.forEach(function(p, i) {
+                    new google.maps.Marker({ position: coord(p), map: map, label: String.fromCharCode(65 + i) });
+                });
+                if (route.viewport) {
+                    map.fitBounds(route.viewport);
+                } else if (route.path && route.path.length) {
+                    var bounds = new google.maps.LatLngBounds();
+                    route.path.forEach(function(p) {
+                        bounds.extend(coord(p));
+                    });
+                    map.fitBounds(bounds);
+                }
+            }).catch(function(e) {
+                console.error("computeRoutes failed", e);
+                // Hinweis in der Karte, sonst bleibt die Karte ohne erkennbaren Grund ohne Route
+                var div = document.createElement("div");
+                div.style.cssText = "background:#fff;color:#c00;font:13px sans-serif;padding:4px 8px;margin:8px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3)";
+                div.textContent = "Route: " + ((e && e.message) ? e.message : String(e));
+                map.controls[google.maps.ControlPosition.TOP_CENTER].push(div);
+            });
+';
+        return $js;
     }
 }

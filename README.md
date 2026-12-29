@@ -103,13 +103,24 @@ Zusatz-Angaben:
 API-Dokumentation: https://developers.google.com/maps/documentation/embed/guide<br>
 Beispiel: [docs/GoogleMaps_GenerateEmbededMap.php](docs/GoogleMaps_GenerateEmbededMap.php)
 
-### Entfernung und Reisedauer-Berechnung (DistanceMatrix API)
+### Entfernung und Reisedauer-Berechnung (Routes API bzw. Distance Matrix API)
 
 `GoogleMaps_GetDistanceMatrix(integer $InstanzID, string $jsonData)`
 
 Im Gegensatz zu den anderen Funktionen wird nicht eine URL bzw. HTML, sondern das Ergebnis der Abfrage (JSON) zurückgeliefert; bei einem Fehler ein leerer String.
 
-API-Dokumentation: https://developers.google.com/maps/documentation/distance-matrix/intro<br>
+Die Abfrage läuft je nach Einstellung _use_routes_api_ über die _Routes API_ (Vorgabe für neue Instanzen) oder die _Distance Matrix API_ (bisheriger Weg, bestehende Instanzen bleiben nach dem Update dabei). Das Ergebnis hat in beiden Fällen das Format der _Distance Matrix API_ (`rows` → `elements` mit `distance`, `duration`, ggfs. `duration_in_traffic`, und `status`), vorhandene Scripte laufen also weiter. Unterschiede bei der _Routes API_:
+- `origin_addresses`/`destination_addresses` enthalten die Angaben der Anfrage, nicht die von Google aufgelöste Adresse,
+- `arrival_time` gibt es nur bei `mode` = `transit`, eine `departure_time` in der Vergangenheit nur bei `transit`,
+- `mode` = `flying` gibt es nicht (es wird `driving` verwendet).
+
+Die verkehrsabhängige Reisedauer (`departure_time` bei `driving`) rechnet Google höher ab als die einfache Abfrage.
+
+`GoogleMaps_GetRouteMatrix(integer $InstanzID, string $jsonData)`
+
+Angaben wie bei _GetDistanceMatrix_, die Abfrage läuft immer über die _Routes API_; geliefert wird deren Antwort unverändert (JSON-Liste der Elemente mit `originIndex`, `destinationIndex`, `condition`, `distanceMeters`, `duration`, `staticDuration`, `localizedValues`).
+
+API-Dokumentation: https://developers.google.com/maps/documentation/routes/compute_route_matrix, https://developers.google.com/maps/documentation/distance-matrix/intro<br>
 Beispiel: [docs/GoogleMaps_GetDistanceMatrix.php](docs/GoogleMaps_GetDistanceMatrix.php)
 
 ## 5. Konfiguration
@@ -120,6 +131,7 @@ Beispiel: [docs/GoogleMaps_GetDistanceMatrix.php](docs/GoogleMaps_GetDistanceMat
 | :-----------------------: | :-----:  | :----------: | :------------------------------------------------------------------: |
 | api_key                   | string   |              | API-Key von GoogleMaps; wird im Browser verwendet (dynamische, statische und eingebettete Karte), verdeckt angezeigt, lesbar mit _einblenden_ |
 | api_key_server            | string   |              | optionaler zweiter API-Key für Abfragen, die der Server selbst macht (_GetDistanceMatrix_); leer: es wird _api_key_ verwendet |
+| use_routes_api            | boolean  | true         | _Routes API_ verwenden: für _GetDistanceMatrix_ statt der _Distance Matrix API_, für Routen in der dynamischen Karte (`directions`) statt der _Directions API_; bestehende Instanzen behalten nach dem Update `false` |
 | signing_secret            | string   |              | optionales Signatur-Geheimnis (_URL signing secret_) der Maps Static API; ist es angegeben, signiert _GenerateStaticMap_ die URL (`&signature=…`); verdeckt angezeigt |
 
 Bei ungültigen Daten (_$jsonData_ ist kein gültiges JSON) liefern alle Funktionen einen leeren String und schreiben eine Warnung ins Log.
@@ -145,7 +157,9 @@ Bei den statischen Maps scheint der Zugriff aber noch ohne API-Key zu funktionie
 Dieser API-Key setzt eine Registrierung bei Google voraus und die Angabe eines Zahlungsmittels. Die Abrufe sind kostenpflichtig, es gibt aber ein monatliches Freikontingent; die aktuellen Bedingungen stehen in der Preisliste von Google.
 siehe https://cloud.google.com/maps-platform/pricing/?hl=de
 
-Hinweis: Google führt die _DistanceMatrix API_ und die _Directions API_ (wird von der dynamischen Karte für Routen genutzt) inzwischen als „Legacy“; in neuen Projekten lassen sie sich ggfs. nicht mehr aktivieren.
+Hinweis: Google führt die _DistanceMatrix API_ und die _Directions API_ (wird von der dynamischen Karte für Routen genutzt) inzwischen als „Legacy“; in neuen Projekten lassen sie sich nicht mehr aktivieren. _GetDistanceMatrix_ und die Routen der dynamischen Karte können daher die _Routes API_ verwenden (_use_routes_api_); dafür muss die _Routes API_ bei beiden Keys freigegeben sein.
+
+Routen in der dynamischen Karte über die _Routes API_: die Angaben in `directions` bleiben gleich (sie werden umgesetzt). Die Route wird als Linie gezeichnet, Start, Zwischenziele und Ziel als Markierungen A, B, …; Alternativen (`provideRouteAlternatives`, nur ohne `waypoints`) erscheinen blasser. Die Linie lässt sich mit `polyline_options` in `directions` gestalten (wie bei `paths`). Eine `departureTime` in der Vergangenheit wird bei `driving` ignoriert (es gilt „jetzt“).
 
 Achtung: diese Informationen stellen nur meine Meinung dar und natürlich übernehme ich keine Gewähr für die Richtigkeit!
 
@@ -154,7 +168,7 @@ Der API-Key kann hier https://developers.google.com/maps/documentation/javascrip
 Für die Karten muss man die benötigten API's (siehe unten) aktivieren und ggfs in dem Projekt unter API-Beschränkungen eintragen.
 
 **Absicherung der API-Keys:** Der Key der Karten steht zwangsläufig im HTML, das der Browser lädt; wer ihn ausliest, könnte ihn auf fremde Kosten verwenden. Daher in der Google Cloud Console
-- unter _API-Einschränkungen_ nur die benötigten APIs freigeben: für den Key der Karten _Maps JavaScript API_, _Maps Static API_, _Maps Embed API_ und – für Routen in der dynamischen Karte, die der Browser berechnet – _Directions API_; für den Key der Server-Abfragen nur _Distance Matrix API_,
+- unter _API-Einschränkungen_ nur die benötigten APIs freigeben: für den Key der Karten _Maps JavaScript API_, _Maps Static API_, _Maps Embed API_ und – für Routen in der dynamischen Karte, die der Browser berechnet – _Routes API_ (bzw. _Directions API_, wenn _use_routes_api_ aus ist); für den Key der Server-Abfragen nur _Routes API_ (bzw. _Distance Matrix API_, wenn _use_routes_api_ aus ist),
 - unter _Anwendungseinschränkungen_ den Key für die Karten auf _Websites_ einschränken, z. B. `https://<connect-id>.ipmagic.de/*` und die lokalen Adressen der Visualisierung (`http://<IP/Name>:3777/*`),
 - für Abfragen, die Symcon selbst macht (_GetDistanceMatrix_), einen zweiten Key verwenden (_API-Key für Server-Abfragen_): diese Abfragen senden keinen Referrer und funktionieren daher nicht mit einem auf Websites eingeschränkten Key; bei fester IP-Adresse lässt er sich auf diese einschränken,
 - unter _Kontingente_ Tageslimits setzen und ein Budget mit Benachrichtigung einrichten – das begrenzt den Schaden auch dann, wenn ein Key missbraucht wird. Das gilt besonders für die _Maps Static API_: Google lässt Anfragen ohne Referrer dort auch bei einem auf Websites eingeschränkten Key zu.

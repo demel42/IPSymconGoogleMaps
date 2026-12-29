@@ -10,6 +10,8 @@
 			"__elements__": "",
 			"API-Key": "API-Key",
 			"API-Key for server requests (optional)": "API-Key für Server-Abfragen (optional)",
+			"Use Routes API (instead of the Distance Matrix API and Directions API, which can no longer be activated in new Google projects)":
+				"Routes API verwenden (statt der Distance Matrix API und der Directions API, die sich in neuen Google-Projekten nicht mehr aktivieren lassen)",
 			"URL signing secret (Static Maps, optional)": "Signatur-Geheimnis (statische Karten, optional)",
 			"The API-Key is used in the browser (maps); restrict it in the Google Cloud Console to websites (e.g. the Connect address). Server requests (DistanceMatrix) cannot be restricted to websites; for this a second key can be specified, otherwise the first one is used.":
 				"Der API-Key wird im Browser verwendet (Karten); in der Google Cloud Console auf Websites (z. B. die Connect-Adresse) einschränken. Server-Abfragen (DistanceMatrix) lassen sich nicht auf Websites einschränken; dafür kann ein zweiter Key angegeben werden, sonst wird der erste verwendet.",
